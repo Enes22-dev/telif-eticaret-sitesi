@@ -1,0 +1,129 @@
+# ============================================================
+#  TELIF_ETICARET — KOK .gitignore
+#  Next.js varsayilani + monorepo ve guvenlik eklemeleri
+# ============================================================
+
+# ---------- bagimliliklar ----------
+/node_modules
+node_modules/
+/.pnp
+.pnp.*
+.yarn/*
+!.yarn/patches
+!.yarn/plugins
+!.yarn/releases
+!.yarn/versions
+
+# ---------- test ----------
+/coverage
+coverage/
+
+# ---------- next.js ----------
+/.next/
+.next/
+/out/
+out/
+
+# ---------- production ----------
+/build
+build/
+dist/
+
+# ---------- misc ----------
+.DS_Store
+Thumbs.db
+*.pem
+
+# ---------- debug ----------
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+*.log
+
+# ============================================================
+#  ENV — MADDE 1.11
+#  Gercek degerler ASLA commit edilmez.
+#  ANCAK .env.example commit EDILIR — sablon dosyasidir,
+#  icinde gercek deger yoktur, sadece anahtar isimleri vardir.
+#  Asagidaki ! satiri olmazsa .env* kurali onu da gormezden gelir.
+# ============================================================
+.env
+.env.*
+!.env.example
+
+# ---------- vercel ----------
+.vercel
+
+# ---------- typescript ----------
+*.tsbuildinfo
+next-env.d.ts
+
+# ============================================================
+#  MONOREPO EKLEMELERI
+# ============================================================
+
+# turborepo onbellegi
+.turbo/
+**/.turbo/
+
+# ============================================================
+#  PRISMA
+#  NOT: prisma/migrations/ klasoru COMMIT EDILIR.
+#  Migration gecmisi seman kadar onemlidir — production'a
+#  "prisma migrate deploy" ile bu dosyalar uygulanir.
+# ============================================================
+packages/db/prisma/*.db
+packages/db/prisma/*.db-journal
+packages/db/prisma/dev.db*
+
+# ============================================================
+#  SENTRY — MADDE 14.2
+#  Auth token icerir, sizarsa proje hata verilerine erisilir
+# ============================================================
+.sentryclirc
+.sentry-build-plugin
+
+# ============================================================
+#  IDE / EDITOR
+# ============================================================
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json.example
+*.swp
+*.swo
+
+# ============================================================
+#  GECICI / YEDEK — MADDE 1.11
+#  Duzenleyicilerin urettigi yedekler secret icerebilir.
+#  Ornegin ".env.bak" veya ".env~" dosyalari.
+# ============================================================
+*~
+*.bak
+*.backup
+*.orig
+*.tmp
+
+# Migration oncesi alinan JSON veritabani yedekleri — musteri
+# verisi icerir, ASLA commit edilmez.
+/backups/
+
+# ============================================================
+#  YEREL ARACLAR
+# ============================================================
+.eslintcache
+.npm/
+.cache/
+
+# ============================================================
+#  ASLA IGNORE EDILMEYECEKLER — MADDE 14.1
+#  package-lock.json commit EDILIR.
+#  CI'da "npm ci" bu dosyayi kullanir; olmadan surum
+#  butunlugu garanti edilemez.
+#  (Bu bir hatirlatmadir, kural degil — asagidaki satir
+#   yanlislikla eklenmis bir ignore'u iptal eder.)
+# ============================================================
+!package-lock.json
+# ---------- e-posta onizleme (npm run preview:emails) ----------
+.email-previews/

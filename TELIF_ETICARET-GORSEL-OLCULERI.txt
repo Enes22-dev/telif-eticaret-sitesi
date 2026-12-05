@@ -1,0 +1,63 @@
+TELIF_ETICARET GORSEL OLCULERI
+======================
+
+1. Ana sayfa background
+   2560 x 1440 px (16:9) kullanin. Ana urun/logo ortada kalsin;
+   mobilde kenarlar kirpilsa bile goruntude sorun olmaz.
+
+2. Ana sayfa koleksiyon kartlari
+   1440 x 1200 px (6:5) kullanin. Urunu ust-orta bolgeye koyun;
+   kart basligi altta oldugu icin alt tarafa onemli detay koymayin.
+
+3. Koleksiyon hero / slider
+   2560 x 1440 px (16:9) kullanin. Metin solda gorundugu icin
+   urunu sag-orta bolgeye, ama kenardan uzak konumlandirin.
+
+4. Urun ana gorseli
+   1600 x 1600 px (kare) kullanin. Urun ortada ve kenarlardan
+   %10 boslukta olsun; mobilde de tam ve net gorunur.
+
+5. Urun galeri gorselleri
+   Her biri 1600 x 1600 px kare olsun. On, yan, detay ve kullanim
+   fotograflarinda ayni arka plan/renk dilini koruyun.
+
+6. Kategori gorselleri
+   1200 x 1200 px kare kullanin. Ana obje tam ortada olsun;
+   kategori kartinda kirpma ve mobil sorunu olmaz.
+
+7. Atolye secim karti gorselleri
+   1024 x 1024 px kare, saydam PNG veya WebP kullanin. Sadece
+   parca gorunsun; arka plan kullanmayin.
+
+8. Atolye sema katmanlari
+   Tam olarak 1024 x 1536 px, saydam PNG/WebP olmalidir. Tum
+   katmanlar ayni hizada hazirlanmalidir; JPG kullanmayin.
+
+9. Atolye arka plani
+   2560 x 1440 px (16:9) kullanin. Dekoratif ve sade bir gorsel
+   olmali; mobilde merkez korunur, kenarlar kirpilabilir.
+
+10. Popup / kampanya gorseli
+    1600 x 1200 px (4:3) kullanin. Urun veya kampanya ana konusu
+    ortada olsun; kartta guzel gorunur.
+
+11. Marka logosu
+    800 x 800 px kare, saydam PNG/WebP kullanin. Logo ortada,
+    etrafinda bosluk olacak sekilde hazirlayin.
+
+12. Sepet ve odeme sayfasi background
+    2560 x 1440 px (16:9) kullanin. Onemli detaylari merkeze koyun;
+    mobilde sorun olmaz.
+
+13. Giris / kayit sayfasi background
+    2560 x 1440 px (16:9) kullanin. Koyu veya sade bir gorsel
+    tercih edin ki form her ekranda okunur kalsin.
+
+14. Dosya formati ve boyutu
+    Fotograf icin WebP veya JPG, saydam resimler icin PNG/WebP kullanin.
+    Medya kutuphanesine yuklenecek kaynak dosya 2 MB'den kucuk olmalidir.
+
+15. Genel kural
+    Gorsele fiyat, indirim, urun adi veya kampanya yazisi koymayin.
+    Bu bilgiler siteden eklenir; tum urunlerde ayni isik ve arka plan
+    kullanmak daha profesyonel gorunur.

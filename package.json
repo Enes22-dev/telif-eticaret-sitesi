@@ -1,0 +1,45 @@
+{
+  "name": "telif-eticaret-sitesi",
+  "version": "0.1.0",
+  "description": "(Telif)-ETicaret-Sitesi e-ticaret platformu — Demircioglu Modeli v1.1 uyumlu",
+  "private": true,
+  "license": "MIT",
+  "author": "Enes Demircioglu",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "turbo dev",
+    "dev:web": "turbo dev --filter=web",
+    "dev:admin": "turbo dev --filter=admin",
+    "build": "turbo build",
+    "lint": "turbo lint",
+    "start": "turbo start",
+    "clean": "turbo clean",
+    "db:generate": "npm run db:generate -w @telif-eticaret/db",
+    "db:migrate": "npm run db:migrate -w @telif-eticaret/db",
+    "db:deploy": "npm run db:deploy -w @telif-eticaret/db",
+    "db:studio": "npm run db:studio -w @telif-eticaret/db",
+    "db:validate": "npm run db:validate -w @telif-eticaret/db",
+    "seed:admin": "npm run seed:admin -w @telif-eticaret/db",
+    "check:smtp": "npm run check:smtp -w @telif-eticaret/core",
+    "check:storage": "npm run check:storage -w @telif-eticaret/core",
+    "audit:security": "npm audit --audit-level=moderate"
+  },
+  "devDependencies": {
+    "turbo": "^2.3.0"
+  },
+  "engines": {
+    "node": ">=20.0.0",
+    "npm": ">=10.0.0"
+  },
+  "packageManager": "npm@10.0.0",
+  "allowScripts": {
+    "@prisma/engines@7.9.1": true,
+    "prisma@7.9.1": true,
+    "esbuild@0.28.2": true,
+    "@sentry/cli@2.58.6": true,
+    "unrs-resolver@1.12.2": true
+  }
+}

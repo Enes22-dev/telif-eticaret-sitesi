@@ -1,0 +1,1159 @@
+// ============================================================
+//  TELIF_ETICARET — PRISMA ŞEMASI
+//  Demircioğlu Modeli v1.0 uyumlu
+// ============================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+}
+
+// ============================================================
+//  ENUM'LAR
+// ============================================================
+
+enum AtelierPart {
+  SISE
+  LULE
+  MARPUC
+  SER
+}
+
+enum Role {
+  USER
+  ADMIN
+  SUPER_ADMIN
+}
+
+enum OrderStatus {
+  PENDING_PAYMENT   // ödeme bekleniyor (havale dahil)
+  PAID              // ödeme doğrulandı
+  PREPARING         // hazırlanıyor
+  SHIPPED           // kargoya verildi
+  DELIVERED         // teslim edildi
+  CANCEL_REQUESTED  // iptal talebi var
+  CANCELLED         // iptal edildi
+  REFUND_REQUESTED  // iade talebi var
+  REFUNDED          // iade tamamlandı
+}
+
+/// Atolye parca turu.
+/// Bos ise urun atolyede gorunmez, normal katalog urunudur.
+
+
+enum PaymentMethod {
+  CARD              // iyzico + 3DS
+  BANK_TRANSFER     // havale / EFT
+}
+
+enum PaymentStatus {
+  PENDING
+  AUTHORIZED
+  CAPTURED
+  FAILED
+  REFUNDED
+  PARTIALLY_REFUNDED
+}
+
+enum InvoiceType {
+  INDIVIDUAL        // bireysel
+  CORPORATE         // kurumsal
+}
+
+enum InvoiceStatus {
+  NOT_ISSUED        // henüz kesilmedi
+  ISSUED            // kesildi
+  CANCELLED         // iptal
+  FAILED            // entegratör hatası
+}
+
+enum ShipmentStatus {
+  NOT_SHIPPED
+  SHIPPED
+  IN_TRANSIT
+  DELIVERED
+  RETURNED
+}
+
+enum ProductAvailability {
+  IN_STOCK      // Normal satis — stok takibi gecerli
+  OUT_OF_STOCK  // "Tukendi"
+  UNAVAILABLE   // "Su anda elimizde bulunmuyor"
+  SPECIAL_ORDER // "Ozel siparis"
+}
+
+enum DiscountType {
+  PERCENTAGE
+  FIXED_AMOUNT
+}
+
+enum TokenPurpose {
+  EMAIL_VERIFICATION
+  PASSWORD_RESET
+  EMAIL_CHANGE
+  DATA_EXPORT
+}
+
+enum SecurityEventType {
+  LOGIN_FAILED
+  LOGIN_SUCCESS
+  ACCOUNT_LOCKED
+  UNAUTHORIZED_ACCESS
+  PASSWORD_RESET_REQUESTED
+  PASSWORD_CHANGED
+  TWO_FACTOR_FAILED
+  RATE_LIMIT_EXCEEDED
+  PAYMENT_EVENT
+  REFUND_EVENT
+  EMAIL_CHANGED
+  ACCOUNT_DELETED
+  ORDER_TRACK_ATTEMPT
+  COUPON_INVALID_ATTEMPT
+}
+
+// ============================================================
+//  KULLANICI & KİMLİK
+// ============================================================
+
+model User {
+  id             String   @id @default(cuid())
+  email          String   @unique
+  emailVerified  DateTime?
+  passwordHash   String                    // bcrypt — Madde 3. ASLA düz metin.
+  fullName       String
+  phone          String                    // Madde: kayıtta zorunlu
+  role           Role     @default(USER)   // Madde 1.4 — client ASLA yazamaz
+
+  /// E-posta dili: "tr" | "en" | "ru" | "ar". Kayitta ve her
+  /// giriste o anki site dili yazilir (son kullanilan dil).
+  locale         String   @default("tr")
+  
+
+  // --- Brute-force koruması (Madde 11.1 Katman B) ---
+  failedLoginAttempts Int       @default(0)
+  lockedUntil         DateTime?
+
+   // --- 2FA (Madde 3, admin için zorunlu) ---
+  twoFactorEnabled     Boolean  @default(false)
+  twoFactorSecret      String?  // AES-256-GCM ile sifreli, response'a ASLA cikmaz
+  twoFactorBackupCodes String[] @default([]) // SHA-256 hash'li
+  // Replay koruması: kullanilan son TOTP adimi.
+  // Ayni kod 30 saniyelik pencerede ikinci kez kullanilamaz.
+  twoFactorLastUsedStep Int?
+
+  // --- İYS / bildirim izinleri (Madde 7) ---
+  marketingEmailConsent Boolean   @default(false)
+  marketingSmsConsent   Boolean   @default(false)
+  consentUpdatedAt      DateTime?
+
+  // --- KVKK hesap yaşam döngüsü (Madde 15) ---
+  isAnonymized Boolean   @default(false)
+  anonymizedAt DateTime?
+  isSuspended  Boolean   @default(false)   // admin askıya alabilir
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  sessions       Session[]
+  tokens         VerificationToken[]
+  addresses      Address[]
+  orders         Order[]
+  cart           Cart?
+  favorites      Favorite[]
+  couponUsages   CouponUsage[]
+  auditLogs      AuditLog[]        @relation("AuditActor")
+  securityEvents SecurityEvent[]
+  stockAlerts    BackInStockAlert[]
+  emailChange    EmailChangeRequest[]
+  dataExports    DataExportRequest[]
+  media          Media[]
+
+  @@index([email])
+  @@index([lockedUntil])
+}
+
+// Oturum — kendi implementasyonumuz (Madde 12). Auth.js/Lucia YOK.
+model Session {
+  id         String   @id @default(cuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  tokenHash  String   @unique              // ham token ASLA saklanmaz (SHA-256 hash)
+  expiresAt  DateTime
+  lastActive DateTime @default(now())      // sliding expiration
+
+  // Aktif oturum listesi için (Madde 12)
+  ipAddress  String?
+  userAgent  String?
+  deviceLabel String?
+  stepUpAt DateTime?
+
+    /// Sifre dogrulandi ama 2FA henuz tamamlanmadi.
+    /// Bu oturum normal isteklerde GECERSIZ sayilir.
+  pendingTwoFactor Boolean @default(false)
+
+  revokedAt  DateTime?                     // logout / uzaktan kapatma / şifre değişimi
+
+  createdAt  DateTime @default(now())
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+// E-posta doğrulama / şifre sıfırlama / veri indirme token'ları
+model VerificationToken {
+  id        String       @id @default(cuid())
+  userId    String
+  user      User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  tokenHash String       @unique           // ham token ASLA saklanmaz (Madde 3)
+  purpose   TokenPurpose
+  expiresAt DateTime
+  usedAt    DateTime?                      // tek kullanımlık
+
+  createdAt DateTime     @default(now())
+
+  @@index([userId, purpose])
+  @@index([expiresAt])
+}
+
+// E-posta değişikliği (Madde 15c)
+model EmailChangeRequest {
+  id         String    @id @default(cuid())
+  userId     String
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  oldEmail   String
+  newEmail   String
+  tokenHash  String    @unique
+  expiresAt  DateTime
+  confirmedAt DateTime?
+
+  createdAt  DateTime  @default(now())
+
+  @@index([userId])
+}
+
+// KVKK "Verilerimi indir" (Madde 15a)
+model DataExportRequest {
+  id          String    @id @default(cuid())
+  userId      String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  status      String    @default("PENDING") // PENDING | READY | EXPIRED
+  fileKey     String?                       // private bucket yolu
+  expiresAt   DateTime?                     // süreli imzalı link
+  downloadedAt DateTime?
+
+  createdAt   DateTime  @default(now())
+
+  @@index([userId, createdAt])
+}
+
+// ============================================================
+//  ADRES
+// ============================================================
+
+model Address {
+  id        String  @id @default(cuid())
+  userId    String
+  user      User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  title     String              // "Ev", "İş"
+  fullName  String
+  phone     String
+  /// ISO 3166-1 alpha-2 ("TR", "DE"...). Yurt disi teslimat acik.
+  country   String  @default("TR")
+  city      String
+  district  String
+  neighborhood String?
+  fullAddress  String
+  postalCode   String?
+
+  isDefault Boolean  @default(false)
+  deletedAt DateTime?           // soft delete (Madde 6.1)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId])
+  // NOT: kullanıcı başına adres üst sınırı (Madde 16b) uygulama katmanında kontrol edilir
+}
+
+// ============================================================
+//  KATALOG
+// ============================================================
+
+model Category {
+  id          String    @id @default(cuid())
+  name        String
+
+  /// ---------------------------------------------------------
+  ///  COK DILLI ICERIK — Rusca / Ingilizce / Arapca
+  ///
+  ///  "name"/"description" TURKCE kabul edilir; bu alanlar
+  ///  BOS BIRAKILABILIR (musteri zamanla doldurur). Slug hala
+  ///  TEK ve Turkce isimden turer — adres dile gore DEGISMEZ.
+  ///  Storefront tarafinda hangisi gosterilecegi (dil secimine
+  ///  gore, bos ise Turkce'ye donerek) SONRAKI asamada yazilir;
+  ///  bu alanlar simdilik yalnizca yonetim panelinden girilip
+  ///  saklanir.
+  /// ---------------------------------------------------------
+  nameRu        String?
+  nameEn        String?
+  nameAr        String?
+
+  description   String?
+  descriptionRu String?
+  descriptionEn String?
+  descriptionAr String?
+
+  imageUrl    String?
+  sortOrder   Int       @default(0)
+  isActive    Boolean   @default(true)
+  deletedAt   DateTime?
+
+  /// ---------------------------------------------------------
+  ///  KATEGORI HANGI SAYFAYA AIT? (TELIF_ETICARET / demo-sade / demo-klasik / ...)
+  ///
+  ///  Sistemin en onemli kurali: kategori SAYFAYA BAGLIDIR.
+  ///  "TELIF_ETICARET / Nargile" ile "demo-sade / Nargile" AYNI KATEGORI
+  ///  DEGILDIR — yalnizca adlari aynidir. Musteri TELIF_ETICARET
+  ///  sayfasindayken demo-sade urunlerini gormemelidir.
+  ///
+  ///  Bu yuzden urun sorgulari ASLA yalniz kategori adina
+  ///  veya slug'ina gore filtrelemez; her zaman kategori
+  ///  ID'si (ya da collectionId + slug cifti) kullanilir.
+  ///
+  ///  NULL olabilir: sistem sayfa kavramindan ONCE olusmus
+  ///  kategoriler var. Sayfasi olmayan kategori musteri
+  ///  tarafinda HICBIR YERDE gorunmez; yonetim panelinde
+  ///  "Sayfa atanmamis" olarak isaretlenir.
+  /// ---------------------------------------------------------
+  collectionId String?
+  collection   Collection? @relation(fields: [collectionId], references: [id])
+
+  /// Adres parcasi: /koleksiyon/telif-eticaret/<slug>
+  ///
+  /// GLOBAL DEGIL, SAYFA ICINDE benzersiz. Iki farkli sayfada
+  /// "nargile" slug'i bulunabilmeli; global unique olsaydi
+  /// ikinci sayfaya ayni adla kategori acilamazdi.
+  slug        String
+
+  parentId    String?
+  parent      Category? @relation("CategoryTree", fields: [parentId], references: [id])
+  children    Category[] @relation("CategoryTree")
+
+  products    Product[]
+
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@unique([collectionId, slug])
+  @@index([slug])
+  @@index([parentId])
+  @@index([collectionId, sortOrder])
+}
+
+model Brand {
+  id        String    @id @default(cuid())
+  slug      String    @unique
+  name      String
+  logoUrl   String?
+  isActive  Boolean   @default(true)
+  deletedAt DateTime?
+
+  products  Product[]
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  @@index([slug])
+}
+
+model Collection {
+  id          String    @id @default(cuid())
+  slug        String    @unique
+  name        String
+  description String?
+
+  /// Cok dilli aciklama (Rusca/Ingilizce/Arapca) — bkz. Category
+  /// modelindeki ayni yorum. Yalnizca aciklama; sayfa adi ("name")
+  /// icin ceviri istenmedi.
+  descriptionRu String?
+  descriptionEn String?
+  descriptionAr String?
+
+  imageUrl    String?
+  isActive    Boolean   @default(true)
+  deletedAt   DateTime?
+
+  /// Ana sayfada kart olarak gosterilsin mi?
+  showOnHome   Boolean @default(false)
+  /// Ana sayfadaki siralama.
+  homeOrder    Int     @default(0)
+  /// Kart arka plan gorseli (koleksiyon banner'indan AYRI).
+  cardImageUrl String?
+  /// Ozel hedef. ATOLYE gibi koleksiyon olmayan kartlar icin.
+  /// Bos ise /koleksiyon/[slug] kullanilir.
+  customHref   String?
+
+  products   ProductCollection[]
+  slides     CollectionSlide[]
+  categories Category[]
+
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([slug])
+  @@index([showOnHome, isActive])
+}
+
+model Product {
+  id          String  @id @default(cuid())
+  slug        String  @unique              // SEO
+  name        String
+
+  /// Cok dilli ad — bkz. Category modelindeki ayni yorum.
+  nameRu        String?
+  nameEn        String?
+  nameAr        String?
+
+  description   String?
+  descriptionRu String?
+  descriptionEn String?
+  descriptionAr String?
+
+  shortDesc     String?
+  shortDescRu   String?
+  shortDescEn   String?
+  shortDescAr   String?
+
+  atelierPart  AtelierPart?
+  atelierOrder Int          @default(0)
+
+  /// Kategori icindeki gorunum sirasi. Yonetim panelindeki
+  /// surukle-birak siralamasi bu alani yazar; musteri tarafi
+  /// listeleme bu siraya gore doner.
+  sortOrder    Int          @default(0)
+    /// Satis durumu. Stok sayisindan BAGIMSIZ bir yonetici karari.
+  availability ProductAvailability @default(IN_STOCK)
+
+  // Fiyat — Decimal kullanılır, Float ASLA (kayan nokta hatası para hesabında kabul edilemez)
+  basePrice   Decimal @db.Decimal(10, 2)
+  compareAtPrice Decimal? @db.Decimal(10, 2)  // üstü çizili fiyat
+
+  categoryId  String
+  category    Category @relation(fields: [categoryId], references: [id])
+
+  brandId     String?
+  brand       Brand?   @relation(fields: [brandId], references: [id])
+
+  isActive    Boolean   @default(true)
+  isFeatured  Boolean   @default(false)
+  deletedAt   DateTime?                     // soft delete
+
+  /// ---------------------------------------------------------
+  ///  URUN KARTI ETIKETLERI
+  ///
+  ///  Yonetici tarafindan ELLE isaretlenir; urun kartinin
+  ///  kosesinde rozet olarak gorunur.
+  ///
+  ///  "Tukendi" bunlarin arasinda DEGILDIR: o stok ve
+  ///  availability alanindan HESAPLANIR. Elle yonetilen bir
+  ///  bayrak olsaydi, stok bitince biri isaretlemeyi unutur
+  ///  ve satilamayan urun satista gorunurdu.
+  /// ---------------------------------------------------------
+  isDiscount  Boolean   @default(false)     // INDIRIM rozeti
+  isPopular   Boolean   @default(false)     // POPULER rozeti
+  isNew       Boolean   @default(false)     // YENI rozeti
+
+  // SEO
+  metaTitle       String?
+  metaDescription String?
+
+  variants    ProductVariant[]
+  images      ProductImage[]
+  collections ProductCollection[]
+  favorites   Favorite[]
+  stockAlerts BackInStockAlert[]
+
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  
+
+  @@index([slug])
+  @@index([categoryId])
+  @@index([brandId])
+  @@index([isActive, deletedAt])
+  @@index([isFeatured, isActive])
+  @@index([atelierPart, atelierOrder])
+  @@index([categoryId, sortOrder])
+}
+
+model ProductCollection {
+  productId    String
+  collectionId String
+  product      Product    @relation(fields: [productId], references: [id], onDelete: Cascade)
+  collection   Collection @relation(fields: [collectionId], references: [id], onDelete: Cascade)
+
+  @@id([productId, collectionId])
+}
+
+// Varyant — her varyantın KENDİ stok ve fiyatı var (Madde 6.1)
+model ProductVariant {
+  id         String  @id @default(cuid())
+  productId  String
+  product    Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  sku        String  @unique
+  name       String                        // "Altın / Büyük"
+  /// Cok dilli varyant adi — bos ise Turkce "name" gosterilir
+  /// (bkz. Category modelindeki cok dilli icerik yorumu).
+  nameRu     String?
+  nameEn     String?
+  nameAr     String?
+  colorName  String?
+  sizeName   String?
+
+  price      Decimal @db.Decimal(10, 2)    // varyanta özel fiyat
+  stock      Int     @default(0)           // client ASLA yazamaz (Madde 1.4)
+
+  isActive   Boolean @default(true)
+  deletedAt  DateTime?
+
+  cartItems    CartItem[]
+  orderItems   OrderItem[]
+  reservations StockReservation[]
+
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([productId])
+  @@index([sku])
+  @@index([productId, stock])
+}
+
+model ProductImage {
+  id        String  @id @default(cuid())
+  productId String
+  product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  url       String                          // Supabase Storage (public bucket)
+  altText   String?                         // SEO + erişilebilirlik
+  sortOrder Int     @default(0)
+
+  createdAt DateTime @default(now())
+
+  @@index([productId])
+}
+
+// ============================================================
+//  SEPET
+// ============================================================
+
+// Sepet kullanıcıya özel — başkası ID bilse bile erişemez (Madde 1.3)
+model Cart {
+  id        String     @id @default(cuid())
+  userId    String     @unique
+  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  items     CartItem[]
+
+ couponId String?
+ coupon   Coupon? @relation(fields: [couponId], references: [id], onDelete: SetNull)
+
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+
+  // Terk edilmiş sepet maili takibi (Madde 13.1)
+  abandonedEmailSentAt DateTime?
+}
+
+model CartItem {
+  id        String         @id @default(cuid())
+  cartId    String
+  cart      Cart           @relation(fields: [cartId], references: [id], onDelete: Cascade)
+
+  variantId String
+  variant   ProductVariant @relation(fields: [variantId], references: [id])
+
+  quantity  Int
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([cartId, variantId])
+  @@index([cartId])
+}
+
+// ============================================================
+//  SİPARİŞ
+// ============================================================
+
+model Order {
+  id          String @id @default(cuid())
+
+  // Tahmin edilemez sipariş no (Madde 4.2) — sıralı ID DEĞİL
+  orderNumber String @unique
+
+  userId      String
+  user        User   @relation(fields: [userId], references: [id])
+
+  status        OrderStatus   @default(PENDING_PAYMENT)
+
+  /// Siparisin verildigi site dili — durum e-postalari bu dilde gider.
+  locale        String        @default("tr")
+  paymentMethod PaymentMethod
+  paymentStatus PaymentStatus @default(PENDING)
+
+  // --- Tutarlar (hepsi server-side hesaplanır, Madde 1.1) ---
+  subtotal      Decimal @db.Decimal(10, 2)
+  discountTotal Decimal @db.Decimal(10, 2) @default(0)
+  shippingFee   Decimal @db.Decimal(10, 2) @default(0)
+  grandTotal    Decimal @db.Decimal(10, 2)
+
+  couponId      String?
+  coupon        Coupon? @relation(fields: [couponId], references: [id])
+  couponCode    String?                     // snapshot
+
+  // --- Teslimat adresi SNAPSHOT'ı (adres sonradan silinse/değişse sipariş bozulmaz) ---
+  shipFullName     String
+  shipPhone        String
+  /// ISO 3166-1 alpha-2 — adresten kopyalanir (bkz. Address.country).
+  shipCountry      String   @default("TR")
+  shipCity         String
+  shipDistrict     String
+  shipNeighborhood String?
+  shipFullAddress  String
+  shipPostalCode   String?
+
+  // --- Fatura bilgileri (Madde 7.1) ---
+  invoiceType      InvoiceType   @default(INDIVIDUAL)
+  invoiceTitle     String?                  // kurumsal unvan
+  invoiceTcKimlik  String?                  // bireysel
+  invoiceTaxNumber String?                  // kurumsal
+  invoiceTaxOffice String?
+  invoiceMersis    String?
+
+  // --- E-arşiv (şema hazır, entegrasyon sonra — Madde 7.1) ---
+  invoiceStatus InvoiceStatus @default(NOT_ISSUED)
+  invoiceNumber String?
+  invoiceUrl    String?
+  invoiceDate   DateTime?
+
+  // --- Kargo (firma-bağımsız, Madde 6.2) ---
+  shipmentStatus  ShipmentStatus @default(NOT_SHIPPED)
+  shippingCarrier String?                   // Yurtiçi / MNG / Aras
+  trackingNumber  String?
+  shippedAt       DateTime?
+  deliveredAt     DateTime?
+
+  // --- Havale/EFT mutabakatı (Madde 4.2) ---
+  // Müşterinin "havale yaptım" beyanı siparişi onaylamaz
+  bankTransferDeclaredAt DateTime?
+  bankTransferConfirmedAt DateTime?
+  bankTransferConfirmedBy String?
+
+  // --- İptal / iade ---
+  cancelRequestedAt DateTime?
+  cancelReason      String?
+  cancelledAt       DateTime?
+
+  notes     String?
+  deletedAt DateTime?                       // soft delete (Madde 6.1)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  items    OrderItem[]
+  payments Payment[]
+  refunds  Refund[]
+  events   OrderEvent[]
+
+  @@index([userId])
+  @@index([orderNumber])
+  @@index([status])
+  @@index([createdAt])
+}
+
+model OrderItem {
+  id        String         @id @default(cuid())
+  orderId   String
+  order     Order          @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  variantId String
+  variant   ProductVariant @relation(fields: [variantId], references: [id])
+
+  // FİYAT SNAPSHOT (Madde 4.2) — ürün fiyatı sonradan değişse eski sipariş bozulmaz
+  productName String
+  variantName String
+  sku         String
+  unitPrice   Decimal @db.Decimal(10, 2)
+  quantity    Int
+  lineTotal   Decimal @db.Decimal(10, 2)
+
+  createdAt DateTime @default(now())
+
+  @@index([orderId])
+}
+
+// Sipariş yaşam döngüsü olayları — otomatik e-posta tetikleyicisi (Madde 6.4)
+model OrderEvent {
+  id        String      @id @default(cuid())
+  orderId   String
+  order     Order       @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  fromStatus OrderStatus?
+  toStatus   OrderStatus
+  note       String?
+  emailSentAt DateTime?                     // idempotency: aynı mail iki kez gitmesin
+
+  createdAt DateTime @default(now())
+
+  @@index([orderId])
+}
+
+// ============================================================
+//  ÖDEME
+// ============================================================
+
+model Payment {
+  id      String @id @default(cuid())
+  orderId String
+  order   Order  @relation(fields: [orderId], references: [id])
+
+  provider String @default("iyzico")
+
+  // Idempotency (Madde 4.2) — çift tıklama çift çekim yapmaz
+  idempotencyKey String @unique
+
+  status PaymentStatus @default(PENDING)
+  amount Decimal       @db.Decimal(10, 2)
+
+  // iyzico referansları — KART BİLGİSİ ASLA SAKLANMAZ (Madde 4.1, tokenization)
+  providerPaymentId     String?
+  providerConversationId String?
+  installment           Int?     @default(1)
+  cardAssociation       String?              // "VISA" — sadece görüntüleme amaçlı
+  lastFourDigits        String?              // sadece son 4 hane
+
+  threeDSecure Boolean @default(true)        // zorunlu (Madde 4.1)
+
+  // Webhook doğrulaması (Madde 4.2) — client'ın "başarılı" demesi yeterli DEĞİL
+  webhookVerifiedAt DateTime?
+
+  failureReason String?                      // kullanıcıya generic mesaj gösterilir
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([orderId])
+  @@index([providerPaymentId])
+}
+
+model Refund {
+  id      String @id @default(cuid())
+  orderId String
+  order   Order  @relation(fields: [orderId], references: [id])
+
+  amount           Decimal @db.Decimal(10, 2)  // kısmi iade destekli (Madde 4.4)
+  reason           String?
+  providerRefundId String?
+
+  requestedAt DateTime  @default(now())
+  approvedBy  String?                          // admin userId
+  approvedAt  DateTime?
+  completedAt DateTime?
+
+  @@index([orderId])
+}
+
+// Stok rezervasyonu (Madde 4.2) — ödeme başlarken kilitlenir, ~15 dk'da serbest kalır
+model StockReservation {
+  id        String         @id @default(cuid())
+  variantId String
+  variant   ProductVariant @relation(fields: [variantId], references: [id], onDelete: Cascade)
+
+  orderId   String?
+  quantity  Int
+  expiresAt DateTime
+
+  /// Stok bu rezervasyon icin envantere GERI VERILDI.
+  /// (odeme alinmadi + sure doldu, ya da siparis iptal/iade edildi)
+  releasedAt DateTime?
+
+  /// Odeme onaylandi — bu rezervasyon KALICI bir satisa donustu.
+  /// Dolu oldugunda sure-dolma temizligi bu kaydi ASLA islemez;
+  /// stok yalnizca siparis iptal/iade edilirse (releaseReservation)
+  /// geri verilir.
+  committedAt DateTime?
+
+  createdAt DateTime @default(now())
+
+  @@index([variantId])
+  @@index([expiresAt])
+}
+
+// ============================================================
+//  KUPON
+// ============================================================
+
+model Coupon {
+  id   String @id @default(cuid())
+  code String @unique
+  carts Cart[]
+  discountType  DiscountType
+  discountValue Decimal      @db.Decimal(10, 2)
+
+  minOrderAmount Decimal? @db.Decimal(10, 2)
+  maxDiscount    Decimal? @db.Decimal(10, 2)
+
+  usageLimit     Int?                         // toplam kullanım limiti
+  usageCount     Int      @default(0)         // atomic increment (Madde 6.2)
+  perUserLimit   Int      @default(1)
+
+  startsAt  DateTime?
+  expiresAt DateTime?
+  isActive  Boolean  @default(true)
+  deletedAt DateTime?
+
+  orders Order[]
+  usages CouponUsage[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([code])
+}
+
+model CouponUsage {
+  id       String @id @default(cuid())
+  couponId String
+  coupon   Coupon @relation(fields: [couponId], references: [id], onDelete: Cascade)
+
+  userId   String
+  user     User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  orderId  String?
+  usedAt   DateTime @default(now())
+
+  @@unique([couponId, userId, orderId])       // tek kullanım kontrolü — DB seviyesinde
+  @@index([couponId])
+  @@index([userId])
+}
+
+// ============================================================
+//  FAVORİLER & STOK BİLDİRİMİ
+// ============================================================
+
+model Favorite {
+  id        String  @id @default(cuid())
+  userId    String
+  user      User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  productId String
+  product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@unique([userId, productId])
+  @@index([userId])
+}
+
+model BackInStockAlert {
+  id        String  @id @default(cuid())
+  userId    String
+  user      User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  productId String
+  product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  notifiedAt DateTime?
+  createdAt  DateTime @default(now())
+
+  @@unique([userId, productId])
+  @@index([productId])
+}
+
+// ============================================================
+//  LOGLAMA (Madde 5)
+// ============================================================
+
+// Append-only. UPDATE/DELETE uygulama katmanında YASAK + DB trigger ile korunur.
+model AuditLog {
+  id      String @id @default(cuid())
+
+  actorId String?
+  actor   User?  @relation("AuditActor", fields: [actorId], references: [id])
+
+  action     String                          // "ORDER_STATUS_CHANGED", "PRICE_UPDATED"
+  entityType String                          // "Order", "Product"
+  entityId   String
+
+  oldValue Json?                             // hassas veri ASLA yazılmaz (Madde 5.3)
+  newValue Json?
+
+  ipAddress String?
+  userAgent String?
+
+  createdAt DateTime @default(now())
+
+  @@index([actorId])
+  @@index([entityType, entityId])
+  @@index([createdAt])
+}
+
+model CollectionSlide {
+  id           String     @id @default(cuid())
+  collectionId String
+  collection   Collection @relation(fields: [collectionId], references: [id], onDelete: Cascade)
+
+  title       String
+  tagline     String?
+  description String?
+  imageUrl    String
+  ctaLabel    String?
+
+  /// Cok dilli slayt metinleri — bos ise Turkce gosterilir.
+  titleRu       String?
+  titleEn       String?
+  titleAr       String?
+  taglineRu     String?
+  taglineEn     String?
+  taglineAr     String?
+  descriptionRu String?
+  descriptionEn String?
+  descriptionAr String?
+  ctaLabelRu    String?
+  ctaLabelEn    String?
+  ctaLabelAr    String?
+  /// Site ici goreli yol. Tam URL KABUL EDILMEZ (Madde 28).
+  ctaHref     String?
+
+  sortOrder Int     @default(0)
+  isActive  Boolean @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([collectionId, sortOrder])
+}
+
+model SecurityEvent {
+  id     String            @id @default(cuid())
+  type   SecurityEventType
+
+  userId String?
+  user   User?             @relation(fields: [userId], references: [id])
+
+  email     String?                          // başarısız girişte denenen adres
+  ipAddress String?
+  userAgent String?
+  detail    String?                          // token/şifre/kart ASLA yazılmaz
+
+  createdAt DateTime @default(now())
+
+  @@index([type, createdAt])
+  @@index([ipAddress, createdAt])
+  @@index([userId])
+}
+
+// ============================================================
+//  SİTE AYARLARI
+// ============================================================
+
+model SiteSetting {
+  key       String   @id
+  value     String
+  updatedAt DateTime @updatedAt
+}
+
+// ============================================================
+//  MEDYA KUTUPHANESI
+//
+//  Merkezi gorsel deposu. Urun formunda dosya yukleme YOKTUR;
+//  urun yalnizca buradaki publicUrl degerini referans alir.
+//
+//  Neden ayri model: ayni gorsel birden fazla urunde ve
+//  birden fazla koleksiyon sayfasinda kullanilabilir. Fiziksel
+//  dosyayi urune baglamak, gorseli her kullanimda yeniden
+//  yuklemeyi zorunlu kilardi.
+//
+//        Media.publicUrl  →  ProductImage.url
+//                         →  Category.imageUrl
+//                         →  Collection.imageUrl / cardImageUrl
+//                         →  CollectionSlide.imageUrl
+// ============================================================
+
+model Media {
+  id String @id @default(cuid())
+
+  /// Kullanicinin yukledigi dosyanin ADI — yalnizca arama ve
+  /// gosterim icin saklanir. Disk uzerindeki ad ASLA bu degildir
+  /// (path traversal, uzanti gizleme, uzerine yazma riski).
+  originalName String
+
+  /// Depolamadaki gercek dosya adi. Rastgele uretilir.
+  storedName String
+
+  /// Depolama yolu: "medya/2026/ab12cd34.webp"
+  /// Silme islemi bu yol uzerinden yapilir.
+  storagePath String @unique
+
+  /// Musteriye/panele sunulan gercek adres.
+  /// URL frontend tarafinda TAHMIN EDILMEZ; her zaman bu alan okunur.
+  publicUrl String
+
+  /// Donusum sonrasi tur — her zaman "image/webp".
+  mimeType String
+  format   String
+
+  /// Boyut karsilastirmasi panelde gosterilir (ne kadar kazandik).
+  originalSize  Int
+  optimizedSize Int
+
+  width  Int?
+  height Int?
+
+  /// Ayni dosyanin ikinci kez yuklenmesini engeller.
+  /// Icerigin SHA-256 ozeti; ad degisse bile ayni dosya ayni ozeti verir.
+  sha256 String @unique
+
+  /// Kim yukledi — denetim izi. Yonetici silinirse medya kalir.
+  uploadedById String?
+  uploadedBy   User?   @relation(fields: [uploadedById], references: [id], onDelete: SetNull)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([createdAt])
+  @@index([originalName])
+  @@index([uploadedById])
+}
+
+// ============================================================
+//  TANITIM PENCERESI (POPUP)
+// ============================================================
+
+enum PopupMediaType {
+  IMAGE
+  VIDEO
+}
+
+/// Ana sayfada gosterilen tanitim penceresi.
+/// Tamamen yonetim panelinden kontrol edilir.
+model Popup {
+  id          String  @id @default(cuid())
+  title       String
+  description String?
+
+  /// ---------------------------------------------------------
+  ///  COK DILLI ICERIK — Rusca / Ingilizce / Arapca
+  ///
+  ///  Metinler Category/Product ile AYNI desen: bos birakilabilir.
+  ///  mediaUrl ise FARKLI — Enes talebi geregi GORSEL/VIDEO da
+  ///  dile gore AYRI olabilir (kampanya gorselinin uzerinde
+  ///  cogunlukla Turkce yazi olur; tek bir gorsel her dilde
+  ///  DOGRU OLMAZ). Dile ozel mediaUrl bos ise storefront
+  ///  Turkce "mediaUrl"e DONER — her dil icin ayri gorsel
+  ///  hazirlamak ZORUNLU DEGIL, yalnizca mumkun.
+  /// ---------------------------------------------------------
+  titleRu       String?
+  titleEn       String?
+  titleAr       String?
+  descriptionRu String?
+  descriptionEn String?
+  descriptionAr String?
+
+  /// Medya kutuphanesinden secilen gorsel veya video adresi.
+  mediaUrl  String
+  mediaType PopupMediaType @default(IMAGE)
+
+  /// Dile ozel medya — bkz. yukaridaki cok dilli icerik notu.
+  /// Turu ("mediaType") TUM diller icin ORTAKTIR; yalnizca
+  /// adres degisir.
+  mediaUrlRu String?
+  mediaUrlEn String?
+  mediaUrlAr String?
+
+  /// Medyaya tiklaninca gidilecek SITE ICI yol.
+  /// Video oynatilmaz, dogrudan yonlendirir.
+  linkUrl String?
+
+  buttonLabel   String?
+  buttonLabelRu String?
+  buttonLabelEn String?
+  buttonLabelAr String?
+  buttonUrl     String?
+
+  /// Sayfa acildiktan kac saniye sonra gorunsun.
+  delaySeconds Int @default(3)
+  /// Kac saniye sonra kendiliginden kapansin (0 = kapanmasin).
+  autoCloseSeconds Int @default(0)
+
+  isActive Boolean   @default(false)
+  startsAt DateTime?
+  endsAt   DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([isActive, startsAt, endsAt])
+}
+
+// ============================================================
+//  YASAL METINLER (KVKK, gizlilik, mesafeli satis, cerez)
+//
+//  Yonetim panelinden DIL BAZINDA duzenlenir. Her (slug, dil)
+//  cifti tek satir. Satir YOKSA storefront koddaki varsayilan
+//  metni gosterir (packages/core/src/legal/defaults) — tablo
+//  bos bile olsa site yasal metinsiz kalmaz.
+//
+//  Icerik basit Markdown'dir (## baslik, - liste, **kalin**,
+//  [baglanti](/yol)) ve HTML olarak DEGIL, guvenli bir
+//  ayristirici ile React ogelerine cevrilir: panelden girilen
+//  metin sayfaya script/HTML sokamaz.
+// ============================================================
+
+model LegalDocument {
+  /// "kvkk" | "gizlilik" | "mesafeli-satis-sozlesmesi" | "cerez-politikasi"
+  slug   String
+  /// "tr" | "en" | "ru" | "ar"
+  locale String
+
+  content String
+
+  /// Son duzenleyen yonetici — denetim izi. Yonetici silinirse metin kalir.
+  updatedById String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@id([slug, locale])
+}
+
+// ============================================================
+//  ULKEYE GORE KARGO UCRETI
+//
+//  Yonetim panelinden (Kargo Ücretleri) duzenlenir.
+//    country = ISO 3166-1 alpha-2 ("DE") → o ulkeye ozel ucret
+//    country = "INTL"                    → diger tum yurt disi
+//  Turkiye ucreti burada DEGIL, site ayarlarindadir
+//  (SHIPPING_FEE / FREE_SHIPPING_THRESHOLD). Yurt disi icin
+//  hicbir satir yoksa Turkiye ucreti uygulanir.
+//  Hesap: packages/core/src/shipping/rates.ts
+// ============================================================
+
+model ShippingRate {
+  country String @id
+
+  fee Decimal @db.Decimal(10, 2)
+  /// Bu tutar ve uzerindeki siparislerde kargo ucretsiz. Bos = esik yok.
+  freeShippingThreshold Decimal? @db.Decimal(10, 2)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
